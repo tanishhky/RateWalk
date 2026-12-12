@@ -8,6 +8,7 @@ data:
   source: auto                    # auto (FRED then synthetic) | fred | synthetic
   start: "1990-01-01"
   cpi_vintage: true               # ALFRED initial-release CPI (true point-in-time)
+  policy_rate: policy             # policy (Fed target, Bank Rate, ECB DFR) | market (effective fed funds, SONIA)
 
 state:
   rate_mode: increments           # levels | increments (increments is more stationary)

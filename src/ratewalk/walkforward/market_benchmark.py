@@ -191,6 +191,7 @@ def blend_adaptive(df_a: pd.DataFrame, df_b: pd.DataFrame,
 
 def compare_with_market(s: WFSeries, md, *, min_train: int = 120,
                         shrink_tau: float = 50.0, n_dirichlet: int = 200,
+                        chain_model: str = "memory_eb",
                         rng: Optional[np.random.Generator] = None) -> Dict:
     """Model-vs-market head-to-head on the identical evaluation window.
 
@@ -203,13 +204,13 @@ def compare_with_market(s: WFSeries, md, *, min_train: int = 120,
     rng = rng or np.random.default_rng(0)
     sig = market_signal(md, s)
     df_mkt = walk_forward_market(s, sig, min_train=min_train)
-    df_eb = walk_forward_forecast(s, model="conditional_eb", min_train=min_train,
+    df_eb = walk_forward_forecast(s, model=chain_model, min_train=min_train,
                                   n_dirichlet=n_dirichlet, rng=rng)
     df_blend = blend_adaptive(df_mkt, df_eb, s.rate_space.n)
 
     out = {
         "market": score_forecasts(df_mkt, s.rate_space.n),
-        "conditional_eb": score_forecasts(df_eb, s.rate_space.n),
+        "chain": score_forecasts(df_eb, s.rate_space.n),
         "blend_adaptive": score_forecasts(df_blend, s.rate_space.n),
     }
     out["market"]["signal_coverage"] = round(
@@ -240,14 +241,15 @@ def compare_with_market(s: WFSeries, md, *, min_train: int = 120,
     out["summary"] = {
         "eval_points": int(len(df_mkt)),
         "logloss_market": out["market"]["mean_log_loss"],
-        "logloss_conditional_eb": out["conditional_eb"]["mean_log_loss"],
+        "chain_model": chain_model,
+        "logloss_chain": out["chain"]["mean_log_loss"],
         "logloss_blend_adaptive": out["blend_adaptive"]["mean_log_loss"],
-        "model_beats_market": bool(out["conditional_eb"]["mean_log_loss"]
+        "model_beats_market": bool(out["chain"]["mean_log_loss"]
                                    < out["market"]["mean_log_loss"]),
         "blend_beats_both": bool(
             out["blend_adaptive"]["mean_log_loss"]
             < min(out["market"]["mean_log_loss"],
-                  out["conditional_eb"]["mean_log_loss"])),
+                  out["chain"]["mean_log_loss"])),
     }
     obs.event(channel="walkforward", kind="market_compare", **out["summary"])
     return out

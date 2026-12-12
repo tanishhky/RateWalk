@@ -36,7 +36,8 @@ from .vol import compare_policies
 
 def _build_context(cfg):
     md = load_macro(country=cfg.country, source=cfg.data.source,
-                    start=cfg.data.start, cpi_vintage=cfg.data.cpi_vintage)
+                    start=cfg.data.start, cpi_vintage=cfg.data.cpi_vintage,
+                    policy_rate=cfg.data.policy_rate)
     rs, rspace = build_rate_states(md.policy_rate, mode=cfg.state.rate_mode,
                                    increment_grid_bps=cfg.state.increment_grid_bps,
                                    level_bin_width_bps=cfg.state.level_bin_width_bps)
@@ -247,11 +248,12 @@ def run_walkforward(cfg, *, min_train: int = 120) -> dict:
     live nowcast) and a duration-timing backtest vs benchmarks. Everything is
     no-look-ahead: every prediction at month t uses only data public before t."""
     import numpy as np
-    from .walkforward import prepare_series, compare_models, nowcast, duration_backtest
+    from .walkforward import prepare_series, compare_models, nowcast, duration_backtest, order_null
     from .walkforward.forecast import tau_sweep
     obs.event(channel="run", kind="walkforward.start", country=cfg.country)
     md = load_macro(country=cfg.country, source=cfg.data.source,
-                    start=cfg.data.start, cpi_vintage=cfg.data.cpi_vintage)
+                    start=cfg.data.start, cpi_vintage=cfg.data.cpi_vintage,
+                    policy_rate=cfg.data.policy_rate)
     s = prepare_series(md, cfg, decision_freq=cfg.state.decision_freq)
     rng = np.random.default_rng(cfg.sim.seed)
     # tau fixed a priori at 50 (mild "~50 pseudo-observations" shrinkage), NOT
@@ -261,8 +263,11 @@ def run_walkforward(cfg, *, min_train: int = 120) -> dict:
     forecast_eval = compare_models(s, min_train=min_train, n_dirichlet=200,
                                    shrink_tau=SHRINK_TAU, rng=rng)
     sweep = tau_sweep(s, [0, 5, 10, 20, 50, 100, 200, 500], min_train=min_train, rng=rng)
-    live = nowcast(s, model="conditional_shrunk", shrink_tau=SHRINK_TAU, rng=rng)
-    backtest = duration_backtest(s, md.curve, min_train=min_train)
+    live = nowcast(s, model="memory_eb", rng=rng)
+    backtest = duration_backtest(s, md.curve, min_train=min_train, model="memory_eb")
+    # Does the chain read history? Shuffle the months and refit (see order_null).
+    order = {m: order_null(s, model=m, n_perm=100, min_train=min_train)
+             for m in ("unconditional", "memory_eb")}
     # Model vs the market's own pricing (curve-implied proxy), the question
     # any rates desk asks first. Sub-1y curve data is US-only on FRED, so
     # this block is skipped where the proxy cannot be built.
@@ -281,6 +286,7 @@ def run_walkforward(cfg, *, min_train: int = 120) -> dict:
         "forecast_validation": forecast_eval,
         "tau_sweep": sweep,
         "nowcast": live,
+        "order_null": order,
         "duration_backtest": backtest,
         "market_benchmark": market_eval,
     }
@@ -314,12 +320,15 @@ def main(argv: Optional[list] = None) -> int:
             json.dump(report, fh, indent=2, default=str)
         print(f"wrote {out_path}")
         sm = report["forecast_validation"]["summary"]
-        print(f"  forecast ({sm['eval_points']} OOS decisions, {cfg.state.decision_freq}) log-loss:")
-        print(f"    climatology {sm['logloss_climatology']} | uncond {sm['logloss_unconditional']} | "
-              f"cond-raw {sm['logloss_conditional_raw']} | shrunk(50) {sm['logloss_conditional_shrunk']} | "
-              f"EB-tau {sm['logloss_conditional_eb']}")
-        print(f"    raw CPI helps={sm['raw_cpi_conditioning_helps']}, "
-              f"shrunk helps={sm['shrunk_cpi_conditioning_helps']}, EB helps={sm['eb_cpi_conditioning_helps']}")
+        print(f"  forecast ({sm['eval_points']} out-of-sample months, {cfg.state.decision_freq}) log-loss:")
+        print(f"    climatology {sm['logloss_climatology']} | chain {sm['logloss_unconditional']} | "
+              f"CPI raw {sm['logloss_conditional']} | CPI EB {sm['logloss_conditional_eb']} | "
+              f"memory({sm['memory_months']}m) EB {sm['logloss_memory_eb']}")
+        for k, t in report["forecast_validation"]["dm_tests"].items():
+            print(f"    {k:26s} diff {t['diff']:+.4f}  p {t['p']:.3f}")
+        for m, o in report["order_null"].items():
+            print(f"  shuffle null ({m}): edge over climatology {o['real_edge']:+.4f}, "
+                  f"shuffled max {o['null_max']:+.4f}, p {o['p']:.3f}")
         bt = report["duration_backtest"]
         print(f"  duration backtest: strategy Sharpe={bt['strategy']['sharpe']} vs "
               + ", ".join(f"{k} {v['sharpe']}" for k, v in bt['benchmarks'].items()))

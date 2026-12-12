@@ -22,6 +22,7 @@ class DataConfig:
     source: str = "auto"                     # auto | fred | synthetic
     start: str = "1990-01-01"
     cpi_vintage: bool = True                 # ALFRED initial-release CPI (true point-in-time)
+    policy_rate: str = "policy"              # policy (the rate the central bank sets) | market (overnight market rate)
 
 
 @dataclass(frozen=True)

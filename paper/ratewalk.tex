@@ -11,6 +11,7 @@
 \usepackage{fancyhdr}
 \usepackage[hidelinks]{hyperref}
 \usepackage{titlesec}
+\input{generated/numbers.tex}
 
 \definecolor{accent}{HTML}{B07D1F}
 \titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
@@ -23,9 +24,9 @@
 \renewcommand{\headrulewidth}{0.3pt}
 
 \title{\textbf{RateWalk: Forecasting Fed Rate Decisions with a Shrunk Markov Chain}\\[2pt]
-\large An out-of-sample, point-in-time study of whether inflation regimes help}
+\large What a policy-rate chain should remember: the cycle, not the inflation regime}
 \author{Tanishk Yadav\\\small MS Financial Engineering, New York University\\\small \texttt{tanishkyadav@nyu.edu}}
-\date{July 2026}
+\date{December 2026 (first version July 2026; see Section~\ref{sec:errata})}
 
 \begin{document}
 \maketitle
@@ -33,209 +34,268 @@
 
 \begin{abstract}
 \noindent
-I ask whether a memoryless Markov chain on the Federal Reserve's policy moves can
-forecast the next rate decision out of sample, and whether conditioning the chain
-on the inflation regime improves it. Under strict no-look-ahead discipline, with
-CPI read at its real ALFRED release date so revisions never leak, the answer is a
-clean bias-variance story. A first-order chain beats a climatology baseline.
-\emph{Naive} conditioning on the CPI regime overfits and \emph{hurts}, because it
-splits sparse transition data across regimes. Shrinking each regime row toward the
-pooled chain (an empirical-Bayes Dirichlet prior) recovers a small but consistent
-edge that \emph{replicates across the United States, the United Kingdom, and
-Germany}, survives a data-driven shrinkage strength, and sits on a broad parameter
-plateau rather than a tuned point. Against the market's own pricing, proxied by a
-walk-forward-calibrated Treasury-curve signal, the chain wins overall (log-loss
-$1.06$ vs.\ $1.20$) but the decomposition is sharper: the market is better on
-$82\%$ of actual move months, the chain on $85\%$ of holds, and a no-look-ahead
-adaptive blend beats both. The edge lives in probabilistic calibration: a
-duration-timing strategy built on the signal does not beat a constant-duration
-benchmark risk-adjusted. I report the negatives as part of the result.
+I forecast next month's change in the policy rate of the Federal Reserve, the Bank
+of England and the European Central Bank out of sample, using only information
+public at the time, and score every forecast by log-loss. A first-order Markov
+chain on monthly moves beats base rates in the United States ($p \USPChainBase$)
+and, more weakly, the United Kingdom ($p \UKPChainBase$), and it reads the order
+of events: when the months are shuffled its edge
+disappears in all three economies (permutation $p = 0.005$, the floor for 200 shuffles). But one month of
+memory is too little. A hold month in the middle of a hiking cycle and a hold
+month in a long pause look identical to the chain. Conditioning on the direction
+of the last three months, shrunk toward the plain chain by empirical Bayes, cuts
+log-loss from \USChain{} to \USMemEB{} in the United States, \UKChain{} to
+\UKMemEB{} in the United Kingdom and \EAChain{} to \EAMemEB{} in the euro area
+(Diebold-Mariano $p < 0.001$ in each), in both halves of the sample. Conditioning
+on the inflation regime instead overfits; shrinkage repairs the damage, but the
+repaired model is not measurably better than the plain chain in the United States
+($p \USPCpiEBChain$) or the United Kingdom ($p \UKPCpiEBChain$). A Treasury-bill
+proxy for market pricing complements the chain, and their blend scores
+\MktBlend{} against \USBase{} for base rates. A duration-timing rule built on the
+forecasts does not beat constant-maturity bonds. The forecasting edge is in
+calibration, not in a simple trade.
 \end{abstract}
 
 \section{Motivation}
-Most discretized rate models are evaluated in sample, where adding parameters
-always looks helpful, and many quietly use revised macro data unavailable at
-decision time. I impose two disciplines from the outset. First, \textbf{no
-look-ahead}: every prediction at month $t$ is built only from data public before
-$t$. Second, \textbf{point-in-time CPI}: I use the initial-release value dated by
-its real publication date (FRED/ALFRED, \texttt{output\_type=4}); the
-initial-release year-over-year figure differs from the later revised series in
-roughly four of five months, by up to a few tenths of a point (Figure~\ref{fig:data}).
+A Markov chain on policy moves is often called memoryless. That is not quite
+right: a first-order chain remembers exactly one step. The question this paper
+asks is whether one step is enough. Central banks move in cycles, and the Fed
+meets eight times a year, so on a monthly grid a cycle of hikes is interrupted by
+months with no meeting. A first-order chain sees each such month as a hold and
+forgets that a cycle is under way. Two disciplines apply throughout. Every
+forecast for month $t$ uses only data public before $t$, and every inflation
+print is dated by when it became public.
 
 \section{Data and states}
-I use the daily effective policy rate, the curve, and CPI from FRED for the US,
-UK, and Germany, 1990-2026. The monthly rate change is snapped to the FOMC move
-grid $\{-50,-25,0,+25,+50,+75\}$ bps; CPI year-over-year is binned into five
-inflation regimes. A first-order chain is the matrix $P(\text{next move} \mid
-\text{current move})$; the conditional chain adds the regime,
-$P(\text{next} \mid \text{current}, \text{regime})$. Rates are sticky: the
-no-change state dominates every row (Figure~\ref{fig:data}, right inset of the
-transition structure in the companion notebook).
+The state is the monthly change in the rate the central bank \emph{sets}: the
+federal funds target (its upper bound from 16 December 2008), the Bank of England's
+Bank Rate, and the ECB deposit facility rate. Changes are snapped to the grid $\{-50,-25,0,+25,+50,+75\}$ basis points. Earlier
+versions used overnight market rates (effective fed funds, SONIA), which move
+without any decision: between January 2000 and November 2026, \PhantomMoves{}
+US months show a market-rate ``move'' with no change in the target, and
+\MissedMoves{} target changes read as holds.
+
+Inflation is year-over-year CPI as it was known at the time, binned into five
+regimes (below 0, 0 to 2, 2 to 3, 3 to 5 and above 5 percent). US CPI is the
+ALFRED first release at its real release date. UK CPI is the published ONS
+12-month rate, which the ONS does not revise. For the euro area I use the
+euro-area HICP, the ECB's target, from its current vintage, with each year-over-year
+rate computed within that one vintage. Since \HicpRevFrom, where ALFRED holds
+the first releases, first-release and current rates differ by at most
+\HicpRevMax{} points over \HicpRevN{} months and change the regime in
+\HicpRevRegimes{} of them. UK and euro-area prints are dated the 28th of the
+following month, later than either statistics office publishes. The ONS series before 1996 is a back estimate made later; it
+enters only as training data. Forecasts start after a ten-year training window: January 2000
+in the US and UK (\USN{} months each) and January 2009 for the euro area
+(\EAN{} months, as the deposit rate starts in 1999). Holds are \USHoldPct\% of US
+months, \UKHoldPct\% in the UK and \EAHoldPct\% in the euro area.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figs/data.png}
-\caption{US policy rate and initial-release CPI year-over-year, 1990-2026. Using
-the revised CPI instead of the initial release would leak information unavailable
-at decision time.}
+\caption{Policy rates and inflation as published (US CPI, UK CPI, euro-area HICP), 1990 to November 2026.}
 \label{fig:data}
 \end{figure}
 
-\section{The out-of-sample test}
-At each month I refit the chain on past-only data and predict the distribution of
-the next move, scoring mean log-loss (lower is better) against a climatology
-baseline (the unconditional marginal of moves) and the unconditional chain. The
-first-order chain beats climatology ($1.071$ vs.\ $1.162$ for the US), confirming
-genuine predictive content. But \emph{raw} CPI conditioning is \emph{worse}
-($1.136$): with the non-hold transitions split across five regimes, each
-regime-row is estimated from a handful of observations and the variance swamps any
-signal.
-
-\section{The fix: shrinkage}
-If the failure is variance, the remedy is shrinkage. I place a Dirichlet prior on
-each regime row centered on the pooled (unconditional) row with strength $\tau$
-pseudo-counts,
+\section{Models}
+All models output a probability for each move and are scored by mean log-loss.
+\begin{itemize}[leftmargin=1.2em, itemsep=1pt]
+\item \textbf{Base rates}: the past frequency of each move.
+\item \textbf{First-order chain}: $P(\text{next} \mid \text{last move})$.
+\item \textbf{Memory chain}: $P(\text{next} \mid \text{last move}, d_t)$, where
+$d_t$ is the sign of the summed moves over the last three months (easing, no net
+change, tightening). Three months was fixed before testing: it is the shortest
+window that always contains a scheduled meeting of all three central banks.
+\item \textbf{CPI chain}: $P(\text{next} \mid \text{last move}, \text{inflation regime})$.
+\end{itemize}
+Context rows are sparse, so each is shrunk toward the first-order row:
 \[
-\hat{p}(j \mid i, r) \;=\; \frac{c_{r,i,j} + \tau\, \bar{p}(j \mid i)}{n_{r,i} + \tau},
+\hat{p}(j \mid i, c) \;=\; \frac{n_{c,i,j} + \tau\, \bar{p}(j \mid i)}{n_{c,i} + \tau},
 \]
-so that $\tau \to 0$ recovers the raw conditional model and $\tau \to \infty$ the
-unconditional one. A sweep (Figure~\ref{fig:tau}) shows a broad interior plateau,
-$\tau \approx 20$ to $500$, over which the shrunk conditional model \emph{beats the
-unconditional chain}. The macro signal was real; it was drowned in variance, and
-regularization recovered it.
+where $\tau \to 0$ gives the raw context model and $\tau \to \infty$ the plain chain.
+The strength $\tau$ is chosen by empirical Bayes (maximizing the
+Dirichlet-multinomial marginal likelihood) on past data only, refit every year.
+Every cell carries one pseudo-count. Forecasts are compared with Diebold-Mariano
+tests on monthly log-loss differences with 12 Newey-West lags.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.62\textwidth]{figs/tausweep.png}
-\caption{Out-of-sample log-loss of the shrunk conditional model versus shrinkage
-strength $\tau$ (US). The shrunk model beats the unconditional chain over a broad
-plateau, not a tuned point.}
-\label{fig:tau}
-\end{figure}
-
-\section{Robustness}
-\textbf{Replication.} The pattern (raw conditioning hurts, shrinkage helps) holds
-in all three sovereigns (Table~\ref{tab:results}, Figure~\ref{fig:rep}).
-\textbf{No tuned $\tau$.} A fully data-driven empirical-Bayes $\tau$, estimated
-per-step from past-only data by maximizing the Dirichlet-multinomial marginal
-likelihood, also beats the unconditional chain in all three with no tuning; it is
-marginally worse than a fixed moderate $\tau$ only because it is conservative when
-early data is thin, then adapts (settling near $130$ for the US, $300$ for the UK,
-and $17$ for Germany; German decisions are the most regime-dependent).
-\textbf{Cadence is not the lever.} Re-running at the Fed's roughly eight-meeting
-annual cadence rather than monthly does not systematically help; even at meeting
-frequency $60$ to $80\%$ of decisions are holds, because policy is intrinsically
-sticky.
+\section{Results}
 
 \begin{table}[t]
 \centering
 \small
 \begin{tabular}{lccc}
 \toprule
-Model (out-of-sample mean log-loss) & US & UK & Germany \\
+Out-of-sample mean log-loss & United States & United Kingdom & Euro area \\
 \midrule
-climatology & 1.162 & 1.010 & 0.615 \\
-unconditional chain & 1.071 & 0.843 & 0.596 \\
-conditional, raw & 1.136 & 0.904 & 0.662 \\
-\textbf{conditional, shrunk ($\tau{=}50$)} & \textbf{1.059} & \textbf{0.819} & \textbf{0.549} \\
-conditional, empirical-Bayes $\tau$ & 1.065 & 0.843 & 0.563 \\
+Base rates & \USBase & \UKBase & \EABase \\
+First-order chain & \USChain & \UKChain & \EAChain \\
+CPI chain, raw & \USCpiRaw & \UKCpiRaw & \EACpiRaw \\
+CPI chain, shrunk (EB) & \USCpiEB & \UKCpiEB & \EACpiEB \\
+Memory chain, raw & \USMemRaw & \UKMemRaw & \EAMemRaw \\
+\textbf{Memory chain, shrunk (EB)} & \textbf{\USMemEB} & \textbf{\UKMemEB} & \textbf{\EAMemEB} \\
+\midrule
+\multicolumn{4}{l}{\emph{Diebold-Mariano p-values}} \\
+Chain vs base rates & \USTChainBase & \UKTChainBase & \EATChainBase \\
+CPI raw vs chain (raw is worse) & \USTCpiRawChain & \UKTCpiRawChain & \EATCpiRawChain \\
+CPI shrunk vs CPI raw & \USTCpiEBRaw & \UKTCpiEBRaw & \EATCpiEBRaw \\
+CPI shrunk vs chain & \USTCpiEBChain & \UKTCpiEBChain & \EATCpiEBChain \\
+Memory shrunk vs chain & \USTMemChain & \UKTMemChain & \EATMemChain \\
+Memory shrunk vs CPI shrunk & \USTMemCpi & \UKTMemCpi & \EATMemCpi \\
 \bottomrule
 \end{tabular}
-\caption{Out-of-sample mean log-loss (lower is better). Raw conditioning is worse
-than the unconditional chain everywhere; the shrunk and empirical-Bayes versions
-are better everywhere.}
+\caption{Mean log-loss (lower is better) and two-sided Diebold-Mariano p-values.
+US and UK: January 2000 to November 2026, \USN{} months. Euro area: January 2009
+to November 2026, \EAN{} months.}
 \label{tab:results}
 \end{table}
 
+Table~\ref{tab:results} carries the three findings. The first-order chain beats
+base rates in the US ($p \USPChainBase$) and, more weakly, the UK
+($p \UKPChainBase$); in the euro area, where \EAHoldPct\% of months are holds,
+it does not ($p \EAPChainBase$). The memory chain beats the first-order chain
+everywhere ($p < 0.001$), by \USMemCut\% of log-loss in the US, \UKMemCut\% in the
+UK and \EAMemCut\% in the euro area, and it beats the shrunk CPI chain everywhere.
+Raw CPI conditioning is worse than the plain chain in all three, significantly
+in the US and UK; shrinkage repairs it, but only in the euro area does the
+repaired model beat the plain chain ($p \EAPCpiEBChain$).
+
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.78\textwidth]{figs/replication.png}
-\caption{The flip replicates: raw conditioning hurts and shrinkage helps in the
-US, UK, and Germany.}
+\includegraphics[width=0.85\textwidth]{figs/replication.png}
+\caption{Out-of-sample log-loss by model and economy.}
 \label{fig:rep}
 \end{figure}
 
-\section{From a forecast to a strategy}
-A calibrated forecast is not yet money. Turning the model's expected move into a
-duration tilt (expect cuts, lengthen duration; expect hikes, shorten) and pricing
-the realized return off the actual Treasury curve, the timing strategy does
-\emph{not} beat a constant two-year bond risk-adjusted (Sharpe $\approx 1.06$ vs.\
-$1.39$; Figure~\ref{fig:bt}). It tilts long-duration only about $7\%$ of the time,
-and those tilts add volatility without enough return. The forecasting edge is real
-but lives in calibration, not in this simple tradeable rule.
+\section{Does the chain read history?}
+If the chain's edge came from the mix of moves rather than their order, it
+would survive shuffling. I permute the months 200 times (moves and inflation
+regimes together), rerun every walk-forward forecast, and record the chain's edge
+over base rates. In every shuffle and every economy the edge is negative: the
+chain pays for its extra parameters and has nothing to read. In order, the edge
+is positive (Figure~\ref{fig:shuffle}); the permutation p-value is 0.005 in
+all three, the smallest 200 shuffles allow, for the chain and for the memory
+chain alike. The model's information is the sequence.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.78\textwidth]{figs/backtest.png}
-\caption{Out-of-sample growth of \$1: the model's duration-timing strategy versus
-constant-duration benchmarks. The strategy does not beat the constant two-year
-bond risk-adjusted.}
-\label{fig:bt}
+\includegraphics[width=\textwidth]{figs/shuffle.png}
+\caption{The chain's log-loss edge over base rates with the months in order (red)
+and after 200 random shuffles (grey).}
+\label{fig:shuffle}
 \end{figure}
 
-\section{Does it beat the market?}
-The question any rates desk asks of a policy model. Fed funds futures are the
-canonical market forecast but are not freely available historically, so I build
-the standard free proxy from the short end of the Treasury curve: the spread
-between the 3-month bill yield and the current policy rate carries the market's
-directional view of upcoming policy. To avoid hardcoding how many basis points
-of next-month move a given spread implies, the mapping is itself calibrated
-walk-forward: at each date I regress realized next-period moves on past spreads
-(past pairs only), predict the mean move from the current spread, estimate the
-residual scale from past errors only, and integrate a normal over the move grid.
-The market proxy is then scored with exactly the same out-of-sample log-loss,
-over exactly the same 319 monthly decisions, as the Markov models.
-
-Three results (Figure~\ref{fig:market}, top). First, the shrunk chain beats the
-curve proxy overall: mean log-loss $1.063$ versus $1.199$. Second, and more
-interesting, the two contain \emph{complementary} information
-(Figure~\ref{fig:market}, bottom left): on the $83$ months where the Fed
-actually moved, the market proxy is the better forecaster $82\%$ of the time,
-while on the $236$ hold months the chain is better $85\%$ of the time. The
-cumulative-loss path shows the same structure in time: the curve proxy led
-through the 2000s hiking and cutting cycles, and the chain's advantage is
-earned almost entirely in the post-2009 hold-dominated era. The chain knows
-that policy is sticky; the curve knows when something is coming.
-
-Third, the natural consequence: a parameter-free combination beats both. I pool
-the two forecasts linearly with weights set, at each date, by the components'
-inverse mean log-loss on already-realized decisions only (no tuned constant, no
-look-ahead), giving mean log-loss $1.056$ and top-choice accuracy $72.7\%$
-versus $68.7\%$ for the chain alone.
-
-Honesty notes. The proxy is a curve-implied approximation of the futures
-strip, handicapped by a single linear calibration; the right reading is
-``the chain beats a reasonable free proxy of market pricing and complements
-it,'' not ``the chain beats the market.'' A test against actual fed funds
-futures is the natural extension, and the moves/holds decomposition predicts
-what it would show: the market's edge concentrates exactly where positioning
-matters most.
+\section{Why three months of memory helps}
+Figure~\ref{fig:mech} shows the mechanism on the raw data. In the US, after a hold
+month that follows net tightening over the last three months, the Fed hiked the
+next month \MechUSHikeAfterTight\% of the time; after a hold with no net change,
+\MechUSHikeAfterFlat\%. After net easing it cut \MechUSCutAfterEase\% of the time,
+against \MechUSCutAfterFlat\% after a flat quarter. A first-order chain pools all
+of these hold months into one row. The same pattern holds for the Bank of England
+and the ECB.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{figs/market_cumll.png}\\[4pt]
-\includegraphics[width=0.48\textwidth]{figs/market_decomp.png}\hfill
-\includegraphics[width=0.40\textwidth]{figs/market_reliability.png}
-\caption{Model versus curve-implied market proxy, out of sample (US, 319
-monthly decisions). Top: cumulative log-loss; the proxy led through the 2000s
-cycle era, the chain wins the post-2009 hold era, and the adaptive blend tracks
-the better of the two. Bottom left: the market is the better forecaster on
-move months, the chain on hold months. Bottom right: both P(hold) forecasts
-are roughly calibrated, with the chain tighter at high confidence.}
+\includegraphics[width=\textwidth]{figs/mechanism.png}
+\caption{Share of hold months followed by a hike (red) or a cut (blue), by the
+direction of the last three months.}
+\label{fig:mech}
+\end{figure}
+
+\section{Robustness}
+\textbf{Both halves.} Splitting each evaluation window in two, the memory chain
+beats the plain chain in each half of each economy (US $p \USHalfFirstP$ and $p \USHalfSecondP$; UK $p \UKHalfFirstP$ and $p \UKHalfSecondP$; euro area $p \EAHalfFirstP$ and $p \EAHalfSecondP$). \textbf{Window length.} A six-month window also wins everywhere
+(US \USWinSix, UK \UKWinSix, euro area \EAWinSix; all $p < 0.001$). A two-month
+window, which can miss the last meeting, helps only in the US ($p \USWinTwoP$;
+UK $p \UKWinTwoP$, euro area $p \EAWinTwoP$). \textbf{Move grid.} With a
+symmetric grid from $-100$ to $+100$ basis points the memory chain still wins (US
+\USSymMem{} vs \USSymChain, UK \UKSymMem{} vs \UKSymChain, euro area \EASymMem{} vs
+\EASymChain; all $p < 0.001$). \textbf{Market rates.} On the effective fed funds
+rate used in the first version, the memory chain scores \USmktMemEB{} against
+\USmktBase{} for base rates.
+
+\section{Inflation regimes}
+The first version of this paper reported that shrinking the CPI chain recovers
+an edge that replicates across the three economies. Tested formally, it does not.
+Raw conditioning splits sparse transitions across five regimes and overfits:
+it is worse than the plain chain everywhere, significantly in the US and UK.
+Shrinkage removes the damage (against the raw model, US $p \USPCpiEBRaw$, UK
+$p \UKPCpiEBRaw$, euro area $p \EAPCpiEBRaw$), but the shrunk model beats the
+plain chain only in the euro area ($p \EAPCpiEBChain$). The honest reading: inflation regimes add little to a chain
+that already knows the last move, while the direction of the cycle adds a lot.
+
+\section{Against the curve}
+Fed funds futures are the market's forecast but are not freely available, so I
+use the standard free proxy: the 3-month bill yield minus the policy rate, mapped
+to a move distribution by a walk-forward regression on past pairs only. Over the
+same \USN{} US months the proxy scores \MktProxy{} and the memory chain \MktMem{}
+($p \MktMemProxyP$ for the difference). They are complementary: the proxy has
+the lower loss in \MktProxyWinsMoves\% of months with a move, the chain in
+\MktMemWinsHolds\% of holds. A no-lookahead blend weighting each by its past
+log-loss scores \MktBlend, against \USBase{} for base rates ($p < 0.001$). The
+blend is not significantly better than the chain alone ($p \MktBlendMemP$).
+The right claim is that the chain complements a reasonable free proxy of market
+pricing, not that it beats the market.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/market_cumll.png}
+\caption{Cumulative out-of-sample log-loss, US: curve proxy, memory chain, and
+their adaptive blend.}
 \label{fig:market}
 \end{figure}
 
+\section{From a forecast to a strategy}
+At the end of each month the strategy holds a 10-year bond over the next month if
+the memory chain expects a cut and a 2-year bond otherwise, using the forecast
+for that month made with data through the current month. Returns are priced off
+the realized Treasury curve. Over \BtMonths{} months from \BtStart, its Sharpe
+ratio on returns in excess of the bill is \BtStrat, against \BtTwo{} for a
+constant 2-year bond and \BtTen{} for a constant 10-year bond. It is long duration
+\BtLong\% of the time. Timing adds nothing here: a calibrated forecast of the next
+move is not, by itself, a duration signal, because the curve prices the expected
+path already.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{figs/backtest.png}
+\caption{Growth of \$1: duration-timing strategy and constant-maturity bonds.}
+\label{fig:bt}
+\end{figure}
+
+\section{What changed from the July 2026 version}
+\label{sec:errata}
+\begin{enumerate}[leftmargin=1.4em, itemsep=1pt]
+\item \textbf{State variable.} The July version used month-end changes in the
+effective fed funds rate and SONIA. These include moves no central bank decided,
+so its ``319 decisions'' were 319 months, \PhantomMoves{} of whose US ``moves''
+had no target change. The state is now the policy rate itself.
+\item \textbf{Inflation data.} July's UK and German CPI came from OECD series
+whose ALFRED vintages begin in 2011, so before 2012 every month fell in one
+regime, and whose 2014 re-basing turned cross-vintage year-over-year ratios into
+readings near $-10\%$ for 2013 and 2014. UK CPI now comes from the ONS and the
+euro area uses euro-area HICP (Section 2).
+\item \textbf{Inflation claim.} July reported that shrunk CPI conditioning beats
+the plain chain in all three economies. Diebold-Mariano tests do not support that
+in the US or the UK; Section 8 states what does hold.
+\item \textbf{Memory.} New in this version, and the main result.
+\item \textbf{Strategy timing.} The July backtest chose each month's bond from
+the forecast of the month just ended, using the raw CPI chain. It now uses the
+forecast for the month held, from the memory chain, and Sharpe ratios are on
+excess returns. The conclusion (no timing value) is unchanged.
+\item \textbf{Reproducibility.} Every number in this paper is generated by
+\texttt{scripts/make\_paper.py} with the sample end pinned at November 2026.
+\end{enumerate}
+
 \section{Conclusion}
-A memoryless Markov chain on Fed moves beats climatology out of sample; naive
-inflation conditioning overfits; empirical-Bayes shrinkage recovers a small,
-consistent, cross-country edge; cadence is not the lever; the chain beats a
-curve-implied proxy of market pricing overall while the proxy wins precisely on
-move months, and a no-look-ahead adaptive blend of the two beats both; and the
-edge is in calibration rather than a tradeable strategy. Every result is
-reproducible from a seed under strict no-look-ahead with point-in-time CPI, and
-the honest negatives are part of the finding. Natural extensions are the exact
-published FOMC calendar (to settle the cadence question), actual fed funds
-futures as the market benchmark, and a richer mapping from forecast to
-position.
+A Markov chain on policy moves is a forecaster of sequences: where it beats base
+rates, it does so by reading the order of decisions, and its edge disappears when
+the order is shuffled. Given three months of memory instead of
+one, it knows whether a hold is a pause inside a cycle or the start of a long
+plateau, and its log-loss falls by \UKMemCut{} to \EAMemCut\% in all three economies, in both
+halves of the sample. Inflation regimes, the obvious macro conditioner, add
+little once the last move is known. The forecasts complement a market-implied
+proxy and do not by themselves make a duration trade. Natural extensions are the
+exact meeting calendar, fed funds futures as the market benchmark, and a longer
+memory learned rather than fixed.
 
 \end{document}
