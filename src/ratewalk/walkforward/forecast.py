@@ -1,28 +1,37 @@
-"""Walk-forward FOMC-decision forecaster.
+"""Walk-forward forecaster of the next policy-rate move.
 
 At each historical month t, using ONLY data public before t, we predict the
-probability distribution over the next rate increment (-50/-25/0/+25/+50/+75
-bps) and attach a confidence interval, then compare to the move that actually
-happened. This both answers "what is the likelihood of the Fed's next decision,
-with a confidence interval" and validates, out of sample, whether the model was
-historically right.
+probability distribution over the next monthly change in the policy rate
+(-50/-25/0/+25/+50/+75 bps), attach a confidence interval, and score it against
+the move that happened. The state is the rate the central bank SETS (fed funds
+target, Bank Rate, ECB deposit rate), not an overnight market rate, so every
+scored "move" is a decision.
 
 No look-ahead is structural: for the prediction at month t we only count
-transitions that completed strictly before t, and we condition on the CPI
-regime that was public before t (CPI carries its real release date).
+transitions that completed strictly before t, and we condition on information
+known at the end of month t-1 (CPI carries its real release date).
 
-Unit note: the engine works on MONTHLY increments (consistent with the rest of
-RateWalk). Most months are "+0bps" because not every month has an FOMC meeting
-or a move, so accuracy is dominated by the hold class; the honest tests are
-log-loss / Brier and whether the model beats the climatology and unconditional
-baselines. Meeting-level forecasting (using the FOMC calendar) is a documented
-refinement.
+How much history the models use:
+  * climatology   - none. The marginal frequency of moves.
+  * unconditional - one month: P(next move | last month's move). A first-order
+                    chain is NOT memoryless; it remembers exactly one step.
+  * memory        - P(next | last move, direction of the last k months), with
+                    k = 3 fixed in advance (the shortest window that always
+                    holds a scheduled meeting of the Fed, the BoE and the ECB).
+                    A hold month inside a hiking cycle and a hold month in a
+                    long pause look identical to the first-order chain; this
+                    model can tell them apart.
+  * conditional   - P(next | last move, CPI regime).
+Every context model comes raw (its own counts), shrunk toward the first-order
+row with a fixed strength tau, or shrunk with tau chosen by empirical Bayes
+from past data only.
 
-Three models are compared:
-  * climatology   - the unconditional marginal frequency of moves (ignores
-                    the current state entirely). The "dumb" baseline.
-  * unconditional - a first-order chain P(next | current move). No macro.
-  * conditional   - P(next | current move, CPI regime). The macro-aware model.
+Order is the signal. ``order_null`` shuffles the months and refits: if the
+chain's edge over climatology survives shuffling, it was not reading history.
+
+Unit note: most months are holds, so accuracy is dominated by the hold class
+(always-hold is hard to beat on accuracy). The honest tests are log-loss and
+the Diebold-Mariano comparison of per-month losses.
 
 Confidence interval: the predicted row is a Dirichlet posterior on the
 transition counts; we draw from it, so sparse history yields honestly wide
@@ -91,6 +100,36 @@ def _row_counts(from_arr, to_arr, reg_arr, *, q_from, q_reg, n_states) -> np.nda
     return np.bincount(to_arr[mask], minlength=n_states).astype(float)
 
 
+MEMORY_MONTHS = 3     # fixed a priori: the shortest window holding a scheduled meeting
+
+
+def memory_context(state: np.ndarray, incr_bps: np.ndarray, months: int = MEMORY_MONTHS) -> np.ndarray:
+    """Direction of policy over the last ``months`` months, ending at each month:
+    0 = net easing, 1 = no net change, 2 = net tightening. Entry t uses only
+    the moves of months t-months+1 .. t, so it is known at the end of month t."""
+    mv = incr_bps[np.asarray(state)]
+    net = pd.Series(mv).rolling(months, min_periods=1).sum().to_numpy()
+    return (np.sign(net) + 1).astype(int)
+
+
+def _context(s, model: str, memory_months: int):
+    if model in ("conditional", "conditional_shrunk", "conditional_eb"):
+        return s.regime, s.cpi_space.n
+    if model in ("memory", "memory_shrunk", "memory_eb"):
+        return memory_context(s.state, s.incr_bps, memory_months), 3
+    return None, 0
+
+
+def _mode(model: str) -> str:
+    if model in ("conditional", "memory"):
+        return "raw"
+    if model in ("conditional_shrunk", "memory_shrunk"):
+        return "fixed"
+    if model in ("conditional_eb", "memory_eb"):
+        return "eb"
+    return model
+
+
 def estimate_eb_tau(from_arr, to_arr, reg_arr, n_states, n_regimes, *,
                     bounds=(1.0, 3000.0)) -> float:
     """Data-driven shrinkage strength by empirical Bayes (type-II MLE).
@@ -137,25 +176,31 @@ def estimate_eb_tau(from_arr, to_arr, reg_arr, n_states, n_regimes, *,
     return float(np.clip(np.exp(res.x), bounds[0], bounds[1]))
 
 
-def walk_forward_forecast(s: WFSeries, *, model: str = "conditional",
+def walk_forward_forecast(s: WFSeries, *, model: str = "memory_eb",
                           min_train: int = 120, prior: float = 1.0,
                           n_dirichlet: int = 300, ci: float = 0.90,
                           shrink_tau: float = 20.0, eb_refit_every: int = 12,
+                          memory_months: int = MEMORY_MONTHS,
                           rng: Optional[np.random.Generator] = None) -> pd.DataFrame:
     """Return one row per evaluated month with the predicted distribution, its
     confidence band, and the realized outcome.
 
-    ``shrink_tau`` is the fixed shrinkage strength for 'conditional_shrunk'.
-    'conditional_eb' instead estimates tau by empirical Bayes from past-only
-    data, re-fitting every ``eb_refit_every`` steps (kept no-look-ahead)."""
+    Models: climatology, unconditional, and for each context (``conditional``
+    = CPI regime, ``memory`` = direction of the last ``memory_months`` months)
+    a raw version, a ``_shrunk`` version with fixed ``shrink_tau``, and an
+    ``_eb`` version whose tau is estimated by empirical Bayes from past-only
+    data, refit every ``eb_refit_every`` steps."""
     rng = rng or np.random.default_rng(0)
     n = len(s.state)
     n_states = s.rate_space.n
-    n_regimes = s.cpi_space.n
-    # transition arrays: transition k is state[k] -> state[k+1] under regime[k]
+    ctx, n_ctx = _context(s, model, memory_months)
+    mode = _mode(model)
+    if mode not in ("climatology", "unconditional", "raw", "fixed", "eb"):
+        raise ValueError(f"unknown model {model!r}")
+    # transition arrays: transition k is state[k] -> state[k+1], context known at k
     from_arr = s.state[:-1]
     to_arr = s.state[1:]
-    reg_arr = s.regime[:-1]
+    ctx_arr = ctx[:-1] if ctx is not None else None
     lo_q, hi_q = (1 - ci) / 2 * 100, (1 + ci) / 2 * 100
     cur_tau = shrink_tau
     eb_taus = []
@@ -164,49 +209,35 @@ def walk_forward_forecast(s: WFSeries, *, model: str = "conditional",
     for i in range(min_train, n):
         q_from = s.state[i - 1]
         actual = s.state[i]
-        # past-only transitions: those completed before month i (k+1 <= i-1)
+        # past-only transitions: those completed by month i-1 (k+1 <= i-1)
         end = i - 1
-        if model == "climatology":
+        if mode == "climatology":
             counts = np.bincount(s.state[:i], minlength=n_states).astype(float)
             alpha = counts + prior
-        elif model == "unconditional":
-            counts = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
+        elif mode == "unconditional":
+            counts = _row_counts(from_arr[:end], to_arr[:end], None,
                                  q_from=q_from, q_reg=None, n_states=n_states)
             alpha = counts + prior
-        elif model == "conditional":
-            counts = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                 q_from=q_from, q_reg=s.regime[i - 1], n_states=n_states)
-            alpha = counts + prior
-        elif model == "conditional_shrunk":
-            # Empirical-Bayes shrinkage: pull the (sparse) regime-specific row
-            # toward the pooled unconditional row. The pooled distribution acts
-            # as the Dirichlet prior with strength shrink_tau pseudo-counts, so
-            # a data-rich regime keeps its own estimate while a data-poor regime
-            # falls back to the unconditional chain. shrink_tau -> 0 recovers
-            # raw conditional; shrink_tau -> inf recovers unconditional.
-            reg_counts = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                     q_from=q_from, q_reg=s.regime[i - 1], n_states=n_states)
-            pooled = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                 q_from=q_from, q_reg=None, n_states=n_states)
-            pooled_prob = (pooled + prior) / (pooled + prior).sum()
-            alpha = reg_counts + shrink_tau * pooled_prob
-            counts = reg_counts
-        elif model == "conditional_eb":
-            # Same shrinkage, but tau is estimated from past-only data by
-            # empirical Bayes, refit periodically (no look-ahead).
-            if (i - min_train) % eb_refit_every == 0:
-                cur_tau = estimate_eb_tau(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                          n_states, n_regimes)
-                eb_taus.append((str(s.dates[i]), round(cur_tau, 1)))
-            reg_counts = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                     q_from=q_from, q_reg=s.regime[i - 1], n_states=n_states)
-            pooled = _row_counts(from_arr[:end], to_arr[:end], reg_arr[:end],
-                                 q_from=q_from, q_reg=None, n_states=n_states)
-            pooled_prob = (pooled + prior) / (pooled + prior).sum()
-            alpha = reg_counts + cur_tau * pooled_prob
-            counts = reg_counts
         else:
-            raise ValueError(f"unknown model {model!r}")
+            q_ctx = ctx[i - 1]
+            own = _row_counts(from_arr[:end], to_arr[:end], ctx_arr[:end],
+                              q_from=q_from, q_reg=q_ctx, n_states=n_states)
+            counts = own
+            if mode == "raw":
+                alpha = own + prior
+            else:
+                # Shrink the sparse context row toward the pooled first-order
+                # row: the pooled distribution is a Dirichlet prior worth tau
+                # pseudo-counts. tau -> 0 recovers the raw context row; tau ->
+                # inf recovers the first-order chain.
+                if mode == "eb" and (i - min_train) % eb_refit_every == 0:
+                    cur_tau = estimate_eb_tau(from_arr[:end], to_arr[:end], ctx_arr[:end],
+                                              n_states, n_ctx)
+                    eb_taus.append((str(s.dates[i]), round(cur_tau, 1)))
+                pooled = _row_counts(from_arr[:end], to_arr[:end], None,
+                                     q_from=q_from, q_reg=None, n_states=n_states)
+                pooled_prob = (pooled + prior) / (pooled + prior).sum()
+                alpha = own + cur_tau * pooled_prob
         if alpha.sum() <= 0:        # degenerate (e.g. tau=0 with an empty row)
             alpha = np.ones(n_states)
         probs = alpha / alpha.sum()
@@ -224,6 +255,50 @@ def walk_forward_forecast(s: WFSeries, *, model: str = "conditional",
     obs.event(channel="walkforward", kind="forecast", model=model,
               n_eval=len(df), min_train=min_train)
     return df
+
+
+def log_losses(df: pd.DataFrame) -> np.ndarray:
+    """Per-month log-loss of a forecast table (natural log)."""
+    p = np.vstack(df["probs"].to_numpy())
+    a = df["actual"].to_numpy()
+    return -np.log(p[np.arange(len(a)), a] + 1e-12)
+
+
+def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray, lags: int = 12) -> Dict:
+    """Diebold-Mariano test of equal mean loss, Newey-West (Bartlett) variance
+    with ``lags`` lags. Negative ``diff`` means model a has the lower loss."""
+    from scipy.stats import norm
+    d = np.asarray(loss_a) - np.asarray(loss_b)
+    n = len(d)
+    e = d - d.mean()
+    v = np.mean(e * e) + 2 * sum((1 - k / (lags + 1)) * np.sum(e[k:] * e[:-k]) / n
+                                 for k in range(1, lags + 1))
+    t = d.mean() / np.sqrt(v / n)
+    return {"diff": float(d.mean()), "t": float(t), "p": float(2 * norm.sf(abs(t))), "n": n}
+
+
+def order_null(s: WFSeries, *, model: str = "unconditional", n_perm: int = 200,
+               min_train: int = 120, seed: int = 0, **kw) -> Dict:
+    """Does the model read history? Shuffle the months (move and CPI regime
+    together), refit, and compare the model's edge over climatology with the
+    real one. A chain that uses the order of moves loses its edge when the
+    order is destroyed; one-sided p = (1 + #null edges >= real) / (1 + n_perm)."""
+    import dataclasses
+    def edge(ss):
+        base = log_losses(walk_forward_forecast(ss, model="climatology", min_train=min_train, n_dirichlet=1)).mean()
+        m = log_losses(walk_forward_forecast(ss, model=model, min_train=min_train, n_dirichlet=1, **kw)).mean()
+        return float(base - m)
+    real = edge(s)
+    rng = np.random.default_rng(seed)
+    null = []
+    for _ in range(n_perm):
+        perm = rng.permutation(len(s.state))
+        null.append(edge(dataclasses.replace(s, state=s.state[perm], regime=s.regime[perm])))
+    null = np.array(null)
+    return {"model": model, "real_edge": real, "null_mean": float(null.mean()),
+            "null_95": float(np.percentile(null, 95)), "null_max": float(null.max()),
+            "p": float((1 + (null >= real).sum()) / (1 + n_perm)), "n_perm": n_perm,
+            "null": [float(x) for x in null]}
 
 
 def score_forecasts(df: pd.DataFrame, n_states: int) -> Dict:
@@ -275,95 +350,74 @@ def tau_sweep(s: WFSeries, taus, *, min_train: int = 120, n_dirichlet: int = 1,
 
 
 def compare_models(s: WFSeries, *, min_train: int = 120, n_dirichlet: int = 200,
-                   shrink_tau: float = 20.0,
+                   shrink_tau: float = 50.0, memory_months: int = MEMORY_MONTHS,
                    rng: Optional[np.random.Generator] = None) -> Dict:
-    """Run the models over the same evaluation window and score them. Headline
-    comparisons: does the chain beat climatology; does raw CPI conditioning beat
-    the unconditional chain; and does empirical-Bayes shrinkage of the CPI
-    conditioning recover any edge?"""
+    """Run every model over the same evaluation window and score it, with
+    Diebold-Mariano tests for the comparisons the paper makes."""
     rng = rng or np.random.default_rng(0)
-    out = {}
-    for model in ("climatology", "unconditional", "conditional"):
-        df = walk_forward_forecast(s, model=model, min_train=min_train,
-                                   n_dirichlet=n_dirichlet, rng=rng)
-        out[model] = score_forecasts(df, s.rate_space.n)
-    df_sh = walk_forward_forecast(s, model="conditional_shrunk", min_train=min_train,
-                                  n_dirichlet=n_dirichlet, shrink_tau=shrink_tau, rng=rng)
-    out["conditional_shrunk"] = score_forecasts(df_sh, s.rate_space.n)
+    models = ("climatology", "unconditional", "conditional", "conditional_shrunk",
+              "conditional_eb", "memory", "memory_eb")
+    out, L = {}, {}
+    for m in models:
+        df = walk_forward_forecast(s, model=m, min_train=min_train, n_dirichlet=n_dirichlet,
+                                   shrink_tau=shrink_tau, memory_months=memory_months, rng=rng)
+        out[m] = score_forecasts(df, s.rate_space.n)
+        if df.attrs.get("eb_taus"):
+            out[m]["eb_taus"] = df.attrs["eb_taus"]
+        L[m] = log_losses(df)
     out["conditional_shrunk"]["shrink_tau"] = shrink_tau
-
-    df_eb = walk_forward_forecast(s, model="conditional_eb", min_train=min_train,
-                                  n_dirichlet=n_dirichlet, rng=rng)
-    out["conditional_eb"] = score_forecasts(df_eb, s.rate_space.n)
-    out["conditional_eb"]["eb_taus"] = df_eb.attrs.get("eb_taus", [])
-
-    cu = out["unconditional"]["mean_log_loss"]
-    cc = out["conditional"]["mean_log_loss"]
-    cs = out["conditional_shrunk"]["mean_log_loss"]
-    ce = out["conditional_eb"]["mean_log_loss"]
-    cl = out["climatology"]["mean_log_loss"]
+    tests = {
+        "chain_vs_climatology": ("unconditional", "climatology"),
+        "cpi_raw_vs_chain": ("conditional", "unconditional"),
+        "cpi_eb_vs_cpi_raw": ("conditional_eb", "conditional"),
+        "cpi_eb_vs_chain": ("conditional_eb", "unconditional"),
+        "memory_eb_vs_chain": ("memory_eb", "unconditional"),
+        "memory_eb_vs_cpi_eb": ("memory_eb", "conditional_eb"),
+        "memory_eb_vs_climatology": ("memory_eb", "climatology"),
+    }
+    out["dm_tests"] = {k: diebold_mariano(L[a], L[b]) for k, (a, b) in tests.items()}
     out["summary"] = {
-        "eval_points": out["conditional"]["n"],
-        "chain_beats_climatology": bool(cu < cl),
-        "raw_cpi_conditioning_helps": bool(cc < cu),
-        "shrunk_cpi_conditioning_helps": bool(cs < cu),
-        "eb_cpi_conditioning_helps": bool(ce < cu),
-        "shrinkage_beats_raw_conditional": bool(cs < cc),
-        "logloss_climatology": cl, "logloss_unconditional": cu,
-        "logloss_conditional_raw": cc, "logloss_conditional_shrunk": cs,
-        "logloss_conditional_eb": ce,
-        "shrink_tau_fixed": shrink_tau,
+        "eval_points": out["unconditional"]["n"],
+        "memory_months": memory_months,
+        **{f"logloss_{m}": out[m]["mean_log_loss"] for m in models},
     }
     return out
 
 
-def nowcast(s: WFSeries, *, model: str = "conditional_shrunk", prior: float = 1.0,
-            shrink_tau: float = 50.0, n_dirichlet: int = 2000, ci: float = 0.90,
+def nowcast(s: WFSeries, *, model: str = "memory_eb", prior: float = 1.0,
+            shrink_tau: float = 50.0, memory_months: int = MEMORY_MONTHS,
+            n_dirichlet: int = 2000, ci: float = 0.90,
             rng: Optional[np.random.Generator] = None) -> Dict:
-    """The live, forward-looking call: predict the NEXT month's increment from
-    all available data, with a confidence interval. Defaults to the best
-    validated model (CPI-conditional with empirical-Bayes shrinkage). No score
-    (no actual yet)."""
+    """The live call: the distribution of NEXT month's move from all data
+    available now, with a confidence interval. Same estimator as the
+    walk-forward loop (the default is the best validated model, memory_eb),
+    so the live number is exactly what the backtest scored."""
+    import dataclasses
     rng = rng or np.random.default_rng(0)
-    n_states = s.rate_space.n
-    q_from = s.state[-1]
-    from_arr, to_arr, reg_arr = s.state[:-1], s.state[1:], s.regime[:-1]
-    if model == "climatology":
-        counts = np.bincount(s.state, minlength=n_states).astype(float)
-        alpha = counts + prior
-    elif model == "unconditional":
-        counts = _row_counts(from_arr, to_arr, reg_arr, q_from=q_from, q_reg=None, n_states=n_states)
-        alpha = counts + prior
-    elif model == "conditional":
-        counts = _row_counts(from_arr, to_arr, reg_arr, q_from=q_from, q_reg=s.regime[-1], n_states=n_states)
-        alpha = counts + prior
-    elif model == "conditional_shrunk":
-        reg_counts = _row_counts(from_arr, to_arr, reg_arr, q_from=q_from, q_reg=s.regime[-1], n_states=n_states)
-        pooled = _row_counts(from_arr, to_arr, reg_arr, q_from=q_from, q_reg=None, n_states=n_states)
-        pooled_prob = (pooled + prior) / (pooled + prior).sum()
-        alpha = reg_counts + shrink_tau * pooled_prob
-        counts = reg_counts
-    else:
-        raise ValueError(f"unknown model {model!r}")
-    if alpha.sum() <= 0:
-        alpha = np.ones(n_states)
-    probs = alpha / alpha.sum()
-    draws = rng.dirichlet(alpha, n_dirichlet)
-    lo_q, hi_q = (1 - ci) / 2 * 100, (1 + ci) / 2 * 100
-    lo = np.percentile(draws, lo_q, axis=0)
-    hi = np.percentile(draws, hi_q, axis=0)
-    exp_bps = float(probs @ s.incr_bps)
+    # Append a placeholder month and take the last walk-forward row: its
+    # forecast uses every completed transition and ignores the placeholder.
+    nxt = pd.Timestamp(s.dates[-1]) + pd.offsets.MonthEnd(1)
+    s_ext = dataclasses.replace(
+        s, dates=np.append(s.dates, np.datetime64(nxt)),
+        state=np.append(s.state, s.state[-1]), regime=np.append(s.regime, s.regime[-1]))
+    df = walk_forward_forecast(s_ext, model=model, min_train=len(s_ext.state) - 1,
+                               prior=prior, n_dirichlet=n_dirichlet, ci=ci,
+                               shrink_tau=shrink_tau, memory_months=memory_months, rng=rng)
+    row = df.iloc[-1]
+    probs, lo, hi = row["probs"], row["lo"], row["hi"]
+    ctx, _ = _context(s, model, memory_months)
     return {
         "as_of": str(pd.Timestamp(s.dates[-1]).date()),
         "model": model,
-        "current_state": s.rate_space.labels[int(q_from)],
+        "current_state": s.rate_space.labels[int(s.state[-1])],
         "cpi_regime": s.cpi_space.labels[int(s.regime[-1])],
-        "n_support": int(counts.sum()),
-        "expected_move_bps": round(exp_bps, 1),
+        "memory_direction": (["easing", "no net change", "tightening"][int(memory_context(s.state, s.incr_bps, memory_months)[-1])]),
+        "n_support": int(row["n_support"]),
+        "expected_move_bps": round(float(probs @ s.incr_bps), 1),
         "distribution": [
             {"move": s.rate_space.labels[k],
              "prob": round(float(probs[k]), 4),
              "ci": [round(float(lo[k]), 4), round(float(hi[k]), 4)]}
-            for k in range(n_states)
+            for k in range(s.rate_space.n)
         ],
     }
