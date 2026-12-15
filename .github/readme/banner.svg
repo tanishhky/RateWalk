@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400" viewBox="0 0 1200 400" role="img" aria-label="RateWalk. What should a policy-rate forecast remember? Three months of the cycle, shrunk by empirical Bayes, beats the standard Markov chain in the US, UK and euro area.">
+<title>RateWalk. What should a policy-rate forecast remember? Three months of the cycle, shrunk by empirical Bayes, beats the standard Markov chain in the US, UK and euro area.</title>
+<style>
+  .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  @keyframes growy { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  .draw { stroke-dasharray: 1; stroke-dashoffset: 0; animation: draw 2.2s cubic-bezier(.3,.7,.2,1) both; }
+  .grow { transform-box: fill-box; transform-origin: 0% 50%; animation: grow 1.1s cubic-bezier(.2,.8,.2,1) both; }
+  .growy { transform-box: fill-box; transform-origin: 50% 100%; animation: growy 1.1s cubic-bezier(.2,.8,.2,1) both; }
+  .fade { animation: fade 1.2s ease-out both; }
+  @media (prefers-reduced-motion: reduce) { .draw, .grow, .growy, .fade { animation: none; } }
+</style>
+
+<defs>
+  <clipPath id="card"><rect width="1200" height="400" rx="20"/></clipPath>
+  <radialGradient id="g1" cx="0.08" cy="-0.1" r="0.75">
+    <stop offset="0" stop-color="#5B3FD0" stop-opacity="0.50"/>
+    <stop offset="1" stop-color="#5B3FD0" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="g2" cx="1.0" cy="1.15" r="0.8">
+    <stop offset="0" stop-color="#3B2A8C" stop-opacity="0.55"/>
+    <stop offset="1" stop-color="#3B2A8C" stop-opacity="0"/>
+  </radialGradient>
+  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+    <path d="M32 0H0V32" fill="none" stroke="rgba(255,255,255,0.035)" stroke-width="1"/>
+  </pattern>
+  <linearGradient id="topline" x1="0" x2="1">
+    <stop offset="0" stop-color="#8B7CF6"/><stop offset="0.55" stop-color="#8B7CF6" stop-opacity="0.35"/>
+    <stop offset="1" stop-color="#BF8A24"/>
+  </linearGradient>
+</defs>
+<g clip-path="url(#card)">
+  <rect width="1200" height="400" fill="#0B0A11"/>
+  <rect width="1200" height="400" fill="url(#grid)"/>
+  <rect width="1200" height="400" fill="url(#g1)"/>
+  <rect width="1200" height="400" fill="url(#g2)"/>
+  <rect width="1200" height="3" fill="url(#topline)"/>
+</g>
+<rect x="0.5" y="0.5" width="1199" height="399" rx="19.5" fill="none" stroke="rgba(255,255,255,0.09)"/>
+<rect x="56.0" y="52.0" width="140.7" height="28" rx="3" fill="#8B7CF6" fill-opacity="0.18" stroke="#8B7CF6" stroke-width="1"/><text x="67.0" y="70.7" class="mono" font-size="13" letter-spacing="1.2" fill="#F3EDE2">WORKING PAPER</text>
+<text x="210.69" y="71" class="mono" font-size="13.5" letter-spacing="2.2" fill="#D9B46A">RATES · MARKOV CHAINS · WALK-FORWARD</text>
+<text x="56" y="162" class="sans" font-size="64" font-weight="700" letter-spacing="-0.8" fill="#F3EDE2">RateWalk</text>
+<text x="56" y="206" class="sans" font-size="20.5" fill="#B4ADC3">What should a policy-rate forecast remember? Three months of the</text>
+<text x="56" y="236" class="sans" font-size="20.5" fill="#B4ADC3">cycle, shrunk by empirical Bayes, beats the standard Markov chain</text>
+<text x="56" y="266" class="sans" font-size="20.5" fill="#B4ADC3">in the US, UK and euro area.</text>
+<rect x="56.0" y="330.0" width="74.9" height="27.5" rx="3" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/><text x="67.0" y="348.2" class="mono" font-size="12.5" letter-spacing="1.2" fill="#B4ADC3">PYTHON</text>
+<rect x="140.9" y="330.0" width="136.7" height="27.5" rx="3" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/><text x="151.9" y="348.2" class="mono" font-size="12.5" letter-spacing="1.2" fill="#B4ADC3">FRED + ALFRED</text>
+<rect x="287.7" y="330.0" width="136.7" height="27.5" rx="3" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/><text x="298.7" y="348.2" class="mono" font-size="12.5" letter-spacing="1.2" fill="#B4ADC3">POINT IN TIME</text>
+<rect x="434.4" y="330.0" width="92.6" height="27.5" rx="3" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/><text x="445.4" y="348.2" class="mono" font-size="12.5" letter-spacing="1.2" fill="#B4ADC3">40 TESTS</text>
+<rect x="762" y="40" width="398" height="320" rx="14" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.10)"/>
+<rect x="762" y="58" width="3" height="22" fill="#8B7CF6"/>
+<text x="780" y="74" class="mono" font-size="12" letter-spacing="1.6" fill="#B4ADC3">LOG-LOSS SAVED VS BASE RATES, US</text>
+<line x1="784" y1="242.7" x2="1138" y2="242.7" stroke="rgba(255,255,255,0.22)"/>
+<path class="growy" style="animation-delay:0.00s" d="M806.1,242.7 V201.4 Q806.1,197.4 810.1,197.4 H846.4 Q850.4,197.4 850.4,201.4 V242.7 Z" fill="#4A4560"/>
+<text x="828.2" y="188.4" text-anchor="middle" class="mono fade" style="animation-delay:0.60s" font-size="14" fill="#B4ADC3">+0.055</text>
+<text x="828.2" y="308.0" text-anchor="middle" class="sans" font-size="13" fill="#B4ADC3">Chain</text>
+<path class="growy" style="animation-delay:0.10s" d="M894.6,242.7 V254.0 Q894.6,258.0 898.6,258.0 H934.9 Q938.9,258.0 938.9,254.0 V242.7 Z" fill="#4A4560"/>
+<text x="916.8" y="276.0" text-anchor="middle" class="mono fade" style="animation-delay:0.70s" font-size="14" fill="#B4ADC3">-0.018</text>
+<text x="916.8" y="308.0" text-anchor="middle" class="sans" font-size="13" fill="#B4ADC3">CPI raw</text>
+<path class="growy" style="animation-delay:0.20s" d="M983.1,242.7 V196.8 Q983.1,192.8 987.1,192.8 H1023.4 Q1027.4,192.8 1027.4,196.8 V242.7 Z" fill="#4A4560"/>
+<text x="1005.2" y="183.8" text-anchor="middle" class="mono fade" style="animation-delay:0.80s" font-size="14" fill="#B4ADC3">+0.061</text>
+<text x="1005.2" y="308.0" text-anchor="middle" class="sans" font-size="13" fill="#B4ADC3">CPI shrunk</text>
+<path class="growy" style="animation-delay:0.30s" d="M1071.6,242.7 V128.0 Q1071.6,124.0 1075.6,124.0 H1111.9 Q1115.9,124.0 1115.9,128.0 V242.7 Z" fill="#BF8A24"/>
+<text x="1093.8" y="115.0" text-anchor="middle" class="mono fade" style="animation-delay:0.90s" font-size="14" fill="#F3EDE2">+0.144</text>
+<text x="1093.8" y="308.0" text-anchor="middle" class="sans" font-size="13" fill="#F3EDE2">Memory</text>
+<text x="780" y="344" class="mono" font-size="11" fill="#7D7790">results.json · 323 months, 2000-2026</text>
+</svg>
